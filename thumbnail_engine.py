@@ -20,15 +20,25 @@ def run(command, timeout):
     return result.stdout
 
 
-def extract(video, overwrite, executables):
+def threshold_bytes(width, height):
+    if not width or not height:
+        return 50 * 1024
+    return math.ceil(50 * 1024 * math.sqrt(width * height / (1920 * 1080)))
+
+
+def extract(video, overwrite, executables, progress=None, cancelled=None):
     target = video.with_suffix('.jpg')
     if target.exists() and not overwrite:
         return 'skipped', '同名 JPG 已存在', target
     info = json.loads(run([executables['ffprobe'], '-v', 'error', '-select_streams', 'V:0', '-show_entries',
-                           'stream=duration:format=duration', '-of', 'json', str(video)], 60))
+                           'stream=width,height,duration:format=duration', '-of', 'json', str(video)], 60))
     streams = info.get('streams', [])
     if not streams:
         raise ValueError('没有可用的视频画面')
+    width, height = streams[0].get('width'), streams[0].get('height')
+    limit = threshold_bytes(width, height)
+    resolution = f'{width}×{height}' if width and height else '分辨率未知'
+    rule = f'{resolution} · 阈值 {limit / 1024:.1f} KB'
     duration = streams[0].get('duration') or info.get('format', {}).get('duration')
     try:
         seconds = float(duration)
@@ -38,10 +48,28 @@ def extract(video, overwrite, executables):
         raise ValueError(f'视频过短（{seconds:.2f} 秒），第 5 分钟没有可截取的画面')
     temporary = target.with_name(f'.{target.stem}.{uuid.uuid4().hex}.tmp.jpg')
     try:
-        run([executables['ffmpeg'], '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', '300',
-             '-i', str(video), '-map', '0:V:0', '-frames:v', '1', '-q:v', '2', '-update', '1', str(temporary)], 180)
-        if not temporary.exists() or temporary.stat().st_size == 0:
-            raise ValueError('第 5 分钟没有可解码的画面（视频可能过短或已损坏）')
+        at = 300
+        while seconds is None or not math.isfinite(seconds) or at < seconds:
+            if cancelled and cancelled():
+                raise InterruptedError('已停止')
+            stamp = f'{at//3600:02}:{at//60%60:02}:{at%60:02}'
+            if progress:
+                progress(f'{stamp} · {rule}')
+            temporary.unlink(missing_ok=True)
+            run([executables['ffmpeg'], '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', str(at),
+                 '-i', str(video), '-map', '0:V:0', '-frames:v', '1', '-q:v', '2', '-update', '1', str(temporary)], 180)
+            if cancelled and cancelled():
+                raise InterruptedError('已停止')
+            if not temporary.exists() or not temporary.stat().st_size:
+                if seconds is None or not math.isfinite(seconds):
+                    raise ValueError(f'已到片尾或无法解码，未找到合格截图（{rule}）')
+            else:
+                size = temporary.stat().st_size
+                if size > limit:
+                    break
+            at += 5
+        else:
+            raise ValueError(f'已到片尾，未找到合格截图（{rule}）')
         if overwrite:
             os.replace(temporary, target)
         else:
@@ -57,7 +85,7 @@ def extract(video, overwrite, executables):
                         raise
             except FileExistsError:
                 return 'skipped', '同名 JPG 已存在', target
-        return 'success', '已截取 00:05:00', target
+        return 'success', f'已截取 {stamp} · {size / 1024:.2f} KB · {rule}', target
     finally:
         temporary.unlink(missing_ok=True)
 

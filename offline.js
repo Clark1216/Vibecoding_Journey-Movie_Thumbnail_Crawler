@@ -36,12 +36,21 @@ async function screenshot(file) {
     await waitMedia(video, 'loadeddata', () => {video.src = url; video.load();});
     if(!Number.isFinite(video.duration)) throw Error('无法确定视频时长；请使用 Python 批处理入口');
     if(video.duration <= 300) throw Error(`视频过短（${video.duration.toFixed(2)} 秒），第 5 分钟没有可截取的画面`);
-    await waitMedia(video, 'seeked', () => {video.currentTime = 300;});
-    if(video.readyState < 2 || !video.videoWidth || Math.abs(video.currentTime - 300) > .1) throw Error('第 5 分钟没有可解码的画面');
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0);
-    return await new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('JPG 编码失败')), 'image/jpeg', .92));
+    const limit = Math.ceil(51200 * Math.sqrt(canvas.width * canvas.height / (1920 * 1080)));
+    const rule = canvas.width + '×' + canvas.height + ' · 阈值 ' + (limit/1024).toFixed(1) + ' KB';
+    for(let at=300; at<video.duration; at+=5) {
+      if(stopping) return null;
+      const stamp = [Math.floor(at/3600), Math.floor(at/60)%60, at%60].map(n=>String(n).padStart(2,'0')).join(':');
+      $('current').textContent = file.name + ' · 正在尝试 ' + stamp + ' · ' + rule;
+      await waitMedia(video, 'seeked', () => {video.currentTime = at;});
+      if(video.readyState < 2 || !video.videoWidth || Math.abs(video.currentTime-at)>.1) throw Error('无法解码画面');
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      const blob = await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('JPG 编码失败')), 'image/jpeg', .92));
+      if(blob.size > limit) return {blob, stamp: stamp + ' · ' + rule};
+    }
+    throw Error('已到片尾，未找到合格截图 · ' + rule);
   } finally {video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url);}
 }
 async function exists(folder, name) {
@@ -67,11 +76,11 @@ $('pick').onclick = async () => {
     directory = selected; $('path').value = selected.name; $('start').disabled = false; $('error').textContent = '';
   } catch(e) {if(e.name !== 'AbortError') $('error').textContent = `无法选择目录：${e.message}`;}
 };
-$('stop').onclick = () => {stopping = true; $('stop').disabled = true; $('status').textContent = '将在当前视频处理完后停止';};
+$('stop').onclick = () => {stopping = true; $('stop').disabled = true; $('status').textContent = '将在当前截图处理完后停止';};
 $('form').onsubmit = async event => {
   event.preventDefault(); if(!directory || busy) return;
   busy = true; stopping = false;
-  for(const id of ['pick','start','recursive','overwrite']) $(id).disabled = true;
+  for(const id of ['pick','start','recursive','skip','overwrite']) $(id).disabled = true;
   $('stop').disabled = false; $('error').textContent = ''; $('results').replaceChildren(); $('empty').hidden = false;
   job = {total:0,processed:0,success:0,failed:0,skipped:0}; render();
   const overwrite = $('overwrite').checked;
@@ -85,19 +94,21 @@ $('form').onsubmit = async event => {
       const output = item.handle.name.replace(/\.[^.]+$/, '.jpg');
       try {
         if(!overwrite && await exists(item.folder, output)) {result(item.name, 'skipped', '同名 JPG 已存在'); continue;}
-        const blob = await screenshot(await item.handle.getFile());
+        const shot = await screenshot(await item.handle.getFile());
+        if(stopping || !shot) break;
+        const {blob, stamp} = shot;
         if(!overwrite && await exists(item.folder, output)) {result(item.name, 'skipped', '同名 JPG 已存在'); continue;}
         const handle = await item.folder.getFileHandle(output, {create:true});
         const stream = await handle.createWritable();
         try {await stream.write(blob); await stream.close();}
         catch(e) {try {await stream.abort();} catch {} throw e;}
-        result(item.name, 'success', `已保存 ${output} · 00:05:00`);
+        result(item.name, 'success', `已保存 ${output} · ${stamp}`);
       } catch(e) {result(item.name, 'failed', e.name === 'NotAllowedError' ? '没有目录写入权限，请重新选择文件夹并允许修改' : e.message);}
     }
     $('status').textContent = stopping ? '已停止' : '任务完成';
     $('current').textContent = stopping ? `已处理 ${job.processed} 个，剩余 ${job.total-job.processed} 个未处理` : files.length ? '全部视频处理完成。' : '未找到视频文件。';
   } catch(e) {$('status').textContent = '任务中断'; $('error').textContent = `目录读取失败：${e.message}`;}
-  finally {render(); busy = false; for(const id of ['pick','start','recursive','overwrite']) $(id).disabled = false; $('stop').disabled = true;}
+  finally {render(); busy = false; for(const id of ['pick','start','recursive','skip','overwrite']) $(id).disabled = false; $('stop').disabled = true;}
 };
 if(!window.isSecureContext || !('showDirectoryPicker' in window)) {
   $('pick').disabled = true;

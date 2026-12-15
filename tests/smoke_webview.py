@@ -15,7 +15,7 @@ api = DesktopApi()
 outcomes = []
 temporary = tempfile.TemporaryDirectory()
 folder = Path(temporary.name)
-run([binaries()['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=32x32:r=1:d=302', '-c:v', 'mpeg4', str(folder/'long.mp4')], 60)
+run([binaries()['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=1:d=305', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=1:d=2,noise=alls=90:allf=t', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map','[v]', '-c:v','mpeg4','-q:v','2',str(folder/'long.mp4')],60)
 run([binaries()['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:r=1:d=2', '-c:v', 'mpeg4', str(folder/'short.mp4')], 60)
 window = webview.create_window('FrameFive smoke test', html=(root/'desktop.html').read_text(encoding='utf-8'), js_api=api, hidden=True)
 api._window = window

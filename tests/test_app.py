@@ -14,11 +14,8 @@ class ThumbnailTests(unittest.TestCase):
             raise unittest.SkipTest('FFmpeg required')
         cls.temp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temp.name)
-        # Red before 300 seconds; blue at 300 seconds proves the seek point.
         cls.long = cls.root / '电影 long.mp4'
-        run([cls.tools['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=32x32:r=1:d=300',
-             '-f', 'lavfi', '-i', 'color=c=blue:s=32x32:r=1:d=2', '-filter_complex',
-             '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-c:v', 'mpeg4', str(cls.long)], 60)
+        run([binaries()['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=1:d=305', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=1:d=2,noise=alls=90:allf=t', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map','[v]', '-c:v','mpeg4','-q:v','2',str(cls.long)],60)
         cls.short = cls.root / '短片.mp4'
         run([cls.tools['ffmpeg'], '-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:r=1:d=2', '-c:v', 'mpeg4', str(cls.short)], 60)
         (cls.root / 'broken.mkv').write_bytes(b'not a video')
@@ -28,16 +25,54 @@ class ThumbnailTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def test_extraction_and_existing_output(self):
-        status, _, target = extract(self.long, True, self.tools)
+        status, message, target = extract(self.long, True, self.tools)
         self.assertEqual(status, 'success')
         self.assertTrue(target.read_bytes().startswith(b'\xff\xd8'))
-        import subprocess
-        pixels = subprocess.check_output([self.tools['ffmpeg'], '-v', 'error', '-i', str(target), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
-        self.assertGreater(pixels[2], 200)
-        self.assertLess(pixels[0], 30)
+        self.assertIn('00:05:05', message)
+        self.assertGreater(target.stat().st_size, 51200)
         original = target.read_bytes()
         self.assertEqual(extract(self.long, False, self.tools)[0], 'skipped')
         self.assertEqual(original, target.read_bytes())
+
+    def test_threshold_and_preserve_existing(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / 'flat.mp4'
+            target = video.with_suffix('.jpg')
+            target.write_bytes(b'original')
+            attempts = []
+            def simulate(cmd, timeout):
+                if '-ss' not in cmd:
+                    return '{"streams":[{"duration":"311"}]}'
+                attempts.append(cmd[cmd.index('-ss')+1])
+                Path(cmd[-1]).write_bytes(bytes(51200))
+            with patch('thumbnail_engine.run', side_effect=simulate):
+                with self.assertRaisesRegex(ValueError, '50.0 KB'):
+                    extract(video, True, self.tools)
+            self.assertEqual(attempts, ['300','305','310'])
+            self.assertEqual(target.read_bytes(), b'original')
+            self.assertEqual(list(Path(folder).iterdir()), [target])
+
+    def test_threshold_rounds_up_to_bytes(self):
+        from thumbnail_engine import threshold_bytes
+        self.assertEqual(threshold_bytes(1280, 720), 34134)
+        self.assertEqual(threshold_bytes(1920, 1080), 51200)
+
+    def test_low_resolution_accepts_smaller_frame(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / 'episode.rmvb'
+            def simulate(cmd, timeout):
+                if '-ss' not in cmd:
+                    return '{"streams":[{"width":512,"height":384,"duration":"306"}]}'
+                at = cmd[cmd.index('-ss')+1]
+                Path(cmd[-1]).write_bytes(bytes(3000 if at == '300' else 23979))
+            with patch('thumbnail_engine.run', side_effect=simulate):
+                status, message, target = extract(video, False, self.tools)
+            self.assertEqual(status, 'success')
+            self.assertIn('00:05:05', message)
+            self.assertIn('15.4 KB', message)
+            self.assertEqual(target.stat().st_size, 23979)
 
     def test_short(self):
         with self.assertRaisesRegex(ValueError, '视频过短'):

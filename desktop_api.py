@@ -75,7 +75,7 @@ class DesktopApi:
         with self._lock:
             if self._job['status'] in ('scanning', 'running', 'stopping'):
                 self.stop_job()
-                self._job['error'] = '正在停止任务，请等待当前视频处理完成后再关闭窗口。'
+                self._job['error'] = '正在停止任务，请等待当前截图处理完成后再关闭窗口。'
                 return False
         return True
 
@@ -103,7 +103,13 @@ class DesktopApi:
                         break
                     self._job.update(status='running', current=str(video.relative_to(root)))
                 try:
-                    status, message, output = extract(video, overwrite, tools)
+                    def report(stamp):
+                        self._set(current=f'{video.relative_to(root)} · 正在尝试 {stamp}')
+                    status, message, output = extract(video, overwrite, tools, report, self._stop.is_set)
+                except InterruptedError:
+                    if self._stop.is_set():
+                        break
+                    raise
                 except subprocess.TimeoutExpired:
                     status, message, output = 'failed', '处理超时（读取信息 60 秒 / 截图 180 秒）', None
                 except Exception as error:

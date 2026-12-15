@@ -3,14 +3,14 @@ const $ = id => document.getElementById(id);
 let api, rendered = 0, submitting = false, connected = false;
 function render(job) {
   const active = ['scanning','running','stopping'].includes(job.status);
-  for(const id of ['pick','start','path','recursive','overwrite']) $(id).disabled = active || submitting;
+  for(const id of ['pick','start','path','recursive','skip','overwrite']) $(id).disabled = active || submitting;
   $('stop').disabled = !active || job.status === 'stopping';
   $('count').textContent = `${job.processed} / ${job.total}`;
   for(const key of ['success','failed','skipped']) $(key).textContent = job[key];
   $('status').textContent = {idle:'等待开始', scanning:'正在扫描', running:'正在生成', stopping:'正在停止', stopped:'已停止', done:'任务完成', error:'任务中断'}[job.status];
   if(job.status === 'scanning') $('progress').removeAttribute('value');
   else $('progress').value = job.total ? job.processed / job.total * 100 : job.status === 'done' ? 100 : 0;
-  $('current').textContent = job.current || (job.status === 'done' ? job.total ? '全部视频处理完成。' : '未找到视频文件。' : job.status === 'stopping' ? '等待当前视频完成后停止。' : job.status === 'stopped' ? '任务已停止，已保存的图片保留。' : '');
+  $('current').textContent = job.current || (job.status === 'done' ? job.total ? '全部视频处理完成。' : '未找到视频文件。' : job.status === 'stopping' ? '等待当前截图完成后停止。' : job.status === 'stopped' ? '任务已停止，已保存的图片保留。' : '');
   if(job.error) $('error').textContent = job.error;
   for(const item of job.results.slice(rendered)) {
     const row = document.createElement('tr');
