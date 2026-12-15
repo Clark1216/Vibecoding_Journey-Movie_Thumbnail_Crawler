@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>FrameFive · 视频缩略图</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#e9edf5;background:#0c1018}*{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:0 auto;padding:48px 24px}.brand{font-weight:700;letter-spacing:1px;color:#a9b7cd}.brand span{color:#9feecc}.tag{font-size:12px;color:#a2b1c9;margin-top:48px;letter-spacing:3px}h1{font-size:40px;letter-spacing:-1px;margin:12px 0}p{color:#9ba9bd;line-height:1.8}.panel{border:1px solid #293242;background:#131b28;border-radius:18px;padding:26px;margin-top:28px}label{display:block;font-size:14px;margin-bottom:12px}.input-row{display:flex;gap:12px}input[type=text]{flex:1;min-width:0;background:#0c131f;border:1px solid #364359;border-radius:9px;padding:15px;color:#eef5ff;font-size:15px}input:focus{outline:2px solid #94eac7}button{background:#a2edcc;border:0;border-radius:9px;padding:14px 24px;color:#10251e;font-weight:700;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.options{display:flex;gap:25px;margin-top:18px;flex-wrap:wrap}.options label{color:#b3bfd0;margin:0}.hint{font-size:12px;margin-bottom:0}.topline{display:flex;justify-content:space-between;gap:16px;align-items:center}h2{font-size:17px;margin:0}.badge{font-size:12px;color:#a2edcc}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}.stat{background:#0e1622;border:1px solid #253044;border-radius:12px;padding:18px}.stat span{color:#93a3b9;font-size:12px}.stat strong{display:block;font-size:30px;margin-top:8px;font-weight:600}.success{color:#a2edcc}.failed{color:#ff9f9f}.skipped{color:#e9cf93}progress{width:100%;height:10px;accent-color:#a2edcc}#current{overflow-wrap:anywhere;font-size:13px;min-height:23px}#error{color:#ffaaaa;white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;color:#8394ae;font-weight:400;padding:14px 10px;border-bottom:1px solid #2a3649}td{padding:15px 10px;border-bottom:1px solid #232e40;overflow-wrap:anywhere;vertical-align:top}td:first-child{width:38%}td:nth-child(2){width:80px}.table-wrap{overflow:auto;max-height:420px}#empty{text-align:center;padding:35px;font-size:14px;color:#8293ad}footer{font-size:12px;color:#6f8098;margin-top:24px}@media(max-width:640px){main{padding:26px 16px}h1{font-size:29px}.input-row{flex-direction:column}.stats{grid-template-columns:repeat(2,1fr)}.panel{padding:18px}.tag{margin-top:32px}}
+</style></head>
+<body><main>
+<div class="brand">▣ Frame<span>Five</span></div>
+<div class="tag">LOCAL VIDEO · FRAME CAPTURE</div>
+<h1>让每一部影片，都有封面。</h1>
+<p>批量截取视频第 5 分钟的画面，在原目录生成同名 JPG 缩略图。</p>
+<section class="panel"><form id="form">
+<label for="path">本地视频文件夹</label><div class="input-row"><input id="path" type="text" placeholder="点击选择文件夹，允许读取和保存图片" readonly><button id="pick" type="button">选择文件夹</button><button id="start" disabled>开始生成 →</button><button id="stop" type="button" disabled>停止</button></div>
+<div class="options"><label><input id="recursive" type="checkbox" checked> 包含子文件夹</label><label><input id="overwrite" type="checkbox"> 覆盖已有同名 JPG</label></div>
+<p class="hint">视频保留原样 · 截图时间 00:05:00 · 默认跳过已有图片 · 无需服务器 · 关闭页面会停止任务</p>
+</form><p id="error" role="alert"></p></section>
+<section class="panel" aria-live="polite"><div class="topline"><h2>生成进度</h2><span id="status" class="badge">等待开始</span></div>
+<div class="stats"><div class="stat"><span>已处理 / 总视频</span><strong id="count">0 / 0</strong></div><div class="stat"><span>生成成功</span><strong class="success" id="success">0</strong></div><div class="stat"><span>生成失败</span><strong class="failed" id="failed">0</strong></div><div class="stat"><span>已跳过</span><strong class="skipped" id="skipped">0</strong></div></div>
+<progress id="progress" value="0" max="100" aria-label="生成进度"></progress><p id="current">准备好文件夹后，即可开始生成。</p>
+<div class="table-wrap"><table><thead><tr><th>视频文件</th><th>状态</th><th>处理结果</th></tr></thead><tbody id="results"></tbody></table><div id="empty">处理结果将在这里显示</div></div>
+</section><footer>离线 HTML · 视频不上传。请用桌面 Chrome / Edge 打开并授权文件夹读写。解码能力取决于浏览器；不支持的编码会记录失败，可改用 Python 批处理。</footer>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+const extensions = /\.(mp4|mkv|avi|mov|wmv|m4v|ts|m2ts|webm|flv|mpg|mpeg|vob)$/i;
+let directory = null, stopping = false, busy = false;
+let job;
+function render() {
+  $('count').textContent = `${job.processed} / ${job.total}`;
+  for (const key of ['success', 'failed', 'skipped']) $(key).textContent = job[key];
+  $('progress').value = job.total ? job.processed / job.total * 100 : 0;
+}
+function result(file, status, message) {
+  job[status]++; job.processed++; render();
+  const row = document.createElement('tr');
+  [file, {success:'成功', failed:'失败', skipped:'跳过'}[status], message].forEach((text, i) => {
+    const cell = document.createElement('td'); cell.textContent = text;
+    if(i === 1) cell.className = status;
+    row.appendChild(cell);
+  });
+  $('results').appendChild(row); $('empty').hidden = true;
+}
+function waitMedia(video, event, action) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {clearTimeout(timer); video.removeEventListener(event, done); video.removeEventListener('error', failed);};
+    const done = () => {cleanup(); resolve();};
+    const failed = () => {cleanup(); reject(Error('浏览器无法解码此视频，或文件已损坏；可使用 Python 批处理入口。'));};
+    const timer = setTimeout(() => {cleanup(); reject(Error('读取视频超时（60 秒），可能是编码不支持或文件损坏'));}, 60000);
+    video.addEventListener(event, done, {once:true}); video.addEventListener('error', failed, {once:true});
+    try {action();} catch(e) {cleanup(); reject(e);}
+  });
+}
+async function screenshot(file) {
+  const video = document.createElement('video');
+  video.preload = 'auto'; video.muted = true; video.playsInline = true;
+  const url = URL.createObjectURL(file);
+  try {
+    await waitMedia(video, 'loadeddata', () => {video.src = url; video.load();});
+    if(!Number.isFinite(video.duration)) throw Error('无法确定视频时长；请使用 Python 批处理入口');
+    if(video.duration <= 300) throw Error(`视频过短（${video.duration.toFixed(2)} 秒），第 5 分钟没有可截取的画面`);
+    await waitMedia(video, 'seeked', () => {video.currentTime = 300;});
+    if(video.readyState < 2 || !video.videoWidth || Math.abs(video.currentTime - 300) > .1) throw Error('第 5 分钟没有可解码的画面');
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    return await new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('JPG 编码失败')), 'image/jpeg', .92));
+  } finally {video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url);}
+}
+async function exists(folder, name) {
+  try {await folder.getFileHandle(name); return true;}
+  catch(e) {if(e.name === 'NotFoundError') return false; throw e;}
+}
+async function scan(folder, prefix, recursive, files) {
+  const entries = [];
+  for await(const entry of folder.values()) {if(stopping) return; entries.push(entry);}
+  entries.sort((a,b) => a.name.localeCompare(b.name));
+  for(const entry of entries) {
+    if(stopping) return;
+    const name = prefix + entry.name;
+    if(entry.kind === 'directory' && recursive) await scan(entry, name + '/', recursive, files);
+    else if(entry.kind === 'file' && extensions.test(entry.name)) {
+      files.push({handle:entry, folder, name}); $('current').textContent = `已发现 ${files.length} 个视频`;
+    }
+  }
+}
+$('pick').onclick = async () => {
+  try {
+    const selected = await window.showDirectoryPicker({mode:'readwrite', id:'framefive'});
+    directory = selected; $('path').value = selected.name; $('start').disabled = false; $('error').textContent = '';
+  } catch(e) {if(e.name !== 'AbortError') $('error').textContent = `无法选择目录：${e.message}`;}
+};
+$('stop').onclick = () => {stopping = true; $('stop').disabled = true; $('status').textContent = '将在当前视频处理完后停止';};
+$('form').onsubmit = async event => {
+  event.preventDefault(); if(!directory || busy) return;
+  busy = true; stopping = false;
+  for(const id of ['pick','start','recursive','overwrite']) $(id).disabled = true;
+  $('stop').disabled = false; $('error').textContent = ''; $('results').replaceChildren(); $('empty').hidden = false;
+  job = {total:0,processed:0,success:0,failed:0,skipped:0}; render();
+  const overwrite = $('overwrite').checked;
+  try {
+    $('status').textContent = '正在扫描'; $('progress').removeAttribute('value');
+    const files = []; await scan(directory, '', $('recursive').checked, files);
+    job.total = files.length; render();
+    for(const item of files) {
+      if(stopping) break;
+      $('status').textContent = '正在生成'; $('current').textContent = `正在处理：${item.name}`;
+      const output = item.handle.name.replace(/\.[^.]+$/, '.jpg');
+      try {
+        if(!overwrite && await exists(item.folder, output)) {result(item.name, 'skipped', '同名 JPG 已存在'); continue;}
+        const blob = await screenshot(await item.handle.getFile());
+        if(!overwrite && await exists(item.folder, output)) {result(item.name, 'skipped', '同名 JPG 已存在'); continue;}
+        const handle = await item.folder.getFileHandle(output, {create:true});
+        const stream = await handle.createWritable();
+        try {await stream.write(blob); await stream.close();}
+        catch(e) {try {await stream.abort();} catch {} throw e;}
+        result(item.name, 'success', `已保存 ${output} · 00:05:00`);
+      } catch(e) {result(item.name, 'failed', e.name === 'NotAllowedError' ? '没有目录写入权限，请重新选择文件夹并允许修改' : e.message);}
+    }
+    $('status').textContent = stopping ? '已停止' : '任务完成';
+    $('current').textContent = stopping ? `已处理 ${job.processed} 个，剩余 ${job.total-job.processed} 个未处理` : files.length ? '全部视频处理完成。' : '未找到视频文件。';
+  } catch(e) {$('status').textContent = '任务中断'; $('error').textContent = `目录读取失败：${e.message}`;}
+  finally {render(); busy = false; for(const id of ['pick','start','recursive','overwrite']) $(id).disabled = false; $('stop').disabled = true;}
+};
+if(!window.isSecureContext || !('showDirectoryPicker' in window)) {
+  $('pick').disabled = true;
+  $('error').textContent = '当前浏览器不支持本地文件夹读写。请用桌面版 Chrome 或 Edge 打开此 HTML；如浏览器策略禁用此功能，可使用 Python 批处理入口。';
+}
+window.addEventListener('beforeunload', event => {if(busy) {event.preventDefault(); event.returnValue = '';}});
+
+</script></body></html>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>FrameFive · 视频缩略图</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#e9edf5;background:#0c1018}*{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:0 auto;padding:48px 24px}.brand{font-weight:700;letter-spacing:1px;color:#a9b7cd}.brand span{color:#9feecc}.tag{font-size:12px;color:#a2b1c9;margin-top:48px;letter-spacing:3px}h1{font-size:40px;letter-spacing:-1px;margin:12px 0}p{color:#9ba9bd;line-height:1.8}.panel{border:1px solid #293242;background:#131b28;border-radius:18px;padding:26px;margin-top:28px}label{display:block;font-size:14px;margin-bottom:12px}.input-row{display:flex;gap:12px}input[type=text]{flex:1;min-width:0;background:#0c131f;border:1px solid #364359;border-radius:9px;padding:15px;color:#eef5ff;font-size:15px}input:focus{outline:2px solid #94eac7}button{background:#a2edcc;border:0;border-radius:9px;padding:14px 24px;color:#10251e;font-weight:700;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.options{display:flex;gap:25px;margin-top:18px;flex-wrap:wrap}.options label{color:#b3bfd0;margin:0}.hint{font-size:12px;margin-bottom:0}.topline{display:flex;justify-content:space-between;gap:16px;align-items:center}h2{font-size:17px;margin:0}.badge{font-size:12px;color:#a2edcc}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}.stat{background:#0e1622;border:1px solid #253044;border-radius:12px;padding:18px}.stat span{color:#93a3b9;font-size:12px}.stat strong{display:block;font-size:30px;margin-top:8px;font-weight:600}.success{color:#a2edcc}.failed{color:#ff9f9f}.skipped{color:#e9cf93}progress{width:100%;height:10px;accent-color:#a2edcc}#current{overflow-wrap:anywhere;font-size:13px;min-height:23px}#error{color:#ffaaaa;white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;color:#8394ae;font-weight:400;padding:14px 10px;border-bottom:1px solid #2a3649}td{padding:15px 10px;border-bottom:1px solid #232e40;overflow-wrap:anywhere;vertical-align:top}td:first-child{width:38%}td:nth-child(2){width:80px}.table-wrap{overflow:auto;max-height:420px}#empty{text-align:center;padding:35px;font-size:14px;color:#8293ad}footer{font-size:12px;color:#6f8098;margin-top:24px}@media(max-width:640px){main{padding:26px 16px}h1{font-size:29px}.input-row{flex-direction:column}.stats{grid-template-columns:repeat(2,1fr)}.panel{padding:18px}.tag{margin-top:32px}}
+</style></head>
+<body><main>
+<div class="brand">▣ Frame<span>Five</span></div>
+<div class="tag">LOCAL VIDEO · FRAME CAPTURE</div>
+<h1>让每一部影片，都有封面。</h1>
+<p>批量截取视频第 5 分钟的画面，在原目录生成同名 JPG 缩略图。</p>
+<section class="panel"><form id="form">
+<label for="path">本地视频文件夹</label><div class="input-row"><input id="path" type="text" placeholder="输入本地路径，或点击选择文件夹"><button id="pick" type="button">选择文件夹</button><button id="start" disabled>开始生成 →</button><button id="stop" type="button" disabled>停止</button></div>
+<div class="options"><label><input id="recursive" type="checkbox" checked> 包含子文件夹</label><label><input id="overwrite" type="checkbox"> 覆盖已有同名 JPG</label></div>
+<p class="hint">视频保留原样 · 截图时间 00:05:00 · 默认跳过已有图片 · 无需服务器 · Python + FFmpeg 处理</p>
+</form><p id="error" role="alert"></p></section>
+<section class="panel" aria-live="polite"><div class="topline"><h2>生成进度</h2><span id="status" class="badge">等待开始</span></div>
+<div class="stats"><div class="stat"><span>已处理 / 总视频</span><strong id="count">0 / 0</strong></div><div class="stat"><span>生成成功</span><strong class="success" id="success">0</strong></div><div class="stat"><span>生成失败</span><strong class="failed" id="failed">0</strong></div><div class="stat"><span>已跳过</span><strong class="skipped" id="skipped">0</strong></div></div>
+<progress id="progress" value="0" max="100" aria-label="生成进度"></progress><p id="current">准备好文件夹后，即可开始生成。</p>
+<div class="table-wrap"><table><thead><tr><th>视频文件</th><th>状态</th><th>处理结果</th></tr></thead><tbody id="results"></tbody></table><div id="empty">处理结果将在这里显示</div></div>
+</section><footer>桌面应用 · HTML 界面通过 pywebview 调用 Python，由 FFmpeg 截图。视频不上传，无需 localhost。</footer>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+let api, rendered = 0, submitting = false, connected = false;
+function render(job) {
+  const active = ['scanning','running','stopping'].includes(job.status);
+  for(const id of ['pick','start','path','recursive','overwrite']) $(id).disabled = active || submitting;
+  $('stop').disabled = !active || job.status === 'stopping';
+  $('count').textContent = `${job.processed} / ${job.total}`;
+  for(const key of ['success','failed','skipped']) $(key).textContent = job[key];
+  $('status').textContent = {idle:'等待开始', scanning:'正在扫描', running:'正在生成', stopping:'正在停止', stopped:'已停止', done:'任务完成', error:'任务中断'}[job.status];
+  if(job.status === 'scanning') $('progress').removeAttribute('value');
+  else $('progress').value = job.total ? job.processed / job.total * 100 : job.status === 'done' ? 100 : 0;
+  $('current').textContent = job.current || (job.status === 'done' ? job.total ? '全部视频处理完成。' : '未找到视频文件。' : job.status === 'stopping' ? '等待当前视频完成后停止。' : job.status === 'stopped' ? '任务已停止，已保存的图片保留。' : '');
+  if(job.error) $('error').textContent = job.error;
+  for(const item of job.results.slice(rendered)) {
+    const row = document.createElement('tr');
+    [item.file, {success:'成功',failed:'失败',skipped:'跳过'}[item.status], item.message].forEach((text,i) => {
+      const cell = document.createElement('td'); cell.textContent = text;
+      if(i === 1) cell.className = item.status;
+      if(i === 2) cell.title = item.output;
+      row.appendChild(cell);
+    });
+    $('results').appendChild(row);
+  }
+  rendered = job.results.length; $('empty').hidden = rendered > 0;
+}
+let sequence = 0;
+async function poll(generation = sequence) {
+  if(generation !== sequence) return;
+  try {
+    if(!submitting) {
+      const snapshot = await api.get_progress();
+      if(!submitting && generation === sequence) render(snapshot);
+    }
+  }
+  catch(e) {$('error').textContent = `无法读取 Python 进度：${e.message || e}`;}
+  if(generation === sequence) setTimeout(() => poll(generation), 250);
+}
+async function connect() {
+  if(connected || !window.pywebview?.api) return;
+  connected = true; api = window.pywebview.api;
+  $('pick').disabled = false; $('start').disabled = false;
+  $('error').textContent = '';
+  try {const health = await api.health(); if(!Object.values(health.tools).every(Boolean)) $('error').textContent = '缺少 FFmpeg / ffprobe，请按 README 配置。';}
+  catch(e) {$('error').textContent = String(e);}
+  poll();
+}
+$('pick').onclick = async () => {try {const path = await api.choose_directory(); if(path) $('path').value = path;} catch(e) {$('error').textContent = String(e);}};
+$('form').onsubmit = async event => {
+  event.preventDefault(); if(submitting || !api) return;
+  submitting = true; sequence++; $('start').disabled = true; $('error').textContent = '';
+  $('status').textContent = '正在启动';
+  $('current').textContent = '正在连接目录并扫描视频…';
+  $('progress').removeAttribute('value');
+  try {
+    const response = await api.start_job($('path').value, $('recursive').checked, $('overwrite').checked);
+    if(!response.ok) throw Error(response.error);
+    rendered = 0; $('results').replaceChildren(); $('empty').hidden = false;
+  } catch(e) {$('error').textContent = e.message || String(e);}
+  finally {submitting = false; poll();}
+};
+$('stop').onclick = async () => {try {await api.stop_job();} catch(e) {$('error').textContent = String(e);}};
+$('pick').disabled = true; $('start').disabled = true;
+$('error').textContent = '正在连接 Python… 若在普通浏览器中打开，请改用 start.bat 启动桌面应用。';
+window.addEventListener('pywebviewready', connect);
+connect();
+
+</script></body></html>
