@@ -1,6 +1,8 @@
-# FrameFive · pywebview 桌面应用
+# FrameFive · 电影和电视剧缩略图批量生成工具
 
-双击 `start.bat` 启动桌面窗口。HTML 界面通过 pywebview 的 JavaScript ↔ Python 桥接调用 Python，截图由 FFmpeg 完成；不启动 localhost 或 HTTP 服务。
+FrameFive 是一款 Windows 桌面应用，用于为电影和电视剧批量生成缩略图。选择本地文件夹或 NAS 共享目录后，程序会截取每个视频在 `00:05:00` 时的画面，并将同名 JPG 保存到视频所在的文件夹。例如，`寻秦记 S01E01.rmvb` 会生成 `寻秦记 S01E01.jpg`。
+
+处理整季电视剧时，你可以实时查看进度、成功数、失败数和跳过数。程序默认跳过已有缩略图的视频，方便以后只为新增剧集补图。遇到时长不足 5 分钟的视频，程序会显示失败原因并继续处理下一集。
 
 ## 使用
 
