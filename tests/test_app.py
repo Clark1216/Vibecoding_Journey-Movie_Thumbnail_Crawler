@@ -74,6 +74,19 @@ class ThumbnailTests(unittest.TestCase):
             self.assertIn('15.4 KB', message)
             self.assertEqual(target.stat().st_size, 23979)
 
+    def test_manual_seconds(self):
+        for at in (0, 1):
+            status, message, target = extract(self.short, True, self.tools, manual_seconds=at)
+            self.assertEqual(status, 'success')
+            self.assertIn(f'00:00:0{at}', message)
+            self.assertLess(target.stat().st_size, 1024)
+        original = target.read_bytes()
+        for invalid in (2, -1, 0.5):
+            with self.assertRaises(ValueError):
+                extract(self.short, True, self.tools, manual_seconds=invalid)
+        self.assertEqual(target.read_bytes(), original)
+        target.unlink()
+
     def test_short(self):
         with self.assertRaisesRegex(ValueError, '视频过短'):
             extract(self.short, True, self.tools)

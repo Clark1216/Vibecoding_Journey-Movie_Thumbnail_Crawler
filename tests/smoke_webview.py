@@ -43,6 +43,12 @@ def check():
           }
           return {error:'Bridge task timeout'};
         })()'''.replace('PATH', json.dumps(str(folder)))
+        if '--manual' in sys.argv:
+            script = script.replace("document.getElementById('form').requestSubmit();", '''
+              document.getElementById('manual').click();
+              document.getElementById('seconds').value = '1';
+              document.getElementById('form').requestSubmit();
+            ''')
         window.evaluate_js(script, callback=finished)
         if not done.wait(30):
             raise RuntimeError('Bridge callback timeout')
@@ -58,7 +64,11 @@ try:
     assert outcomes and 'job' in outcomes[0], outcomes
     result = outcomes[0]
     assert result['job']['status'] == 'done', result
-    assert (result['job']['success'], result['job']['failed'], result['rows'], result['count']) == (1, 1, 2, '2 / 2'), result
+    manual = '--manual' in sys.argv
+    if manual:
+        assert all('00:00:01' in row['message'] for row in result['job']['results'])
+        assert (folder/'short.jpg').is_file()
+    assert (result['job']['success'], result['job']['failed'], result['rows'], result['count']) == (1 + int(manual), 1 - int(manual), 2, '2 / 2'), result
     assert (folder/'long.jpg').read_bytes().startswith(b'\xff\xd8')
 finally:
     temporary.cleanup()

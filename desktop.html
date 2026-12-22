@@ -12,13 +12,20 @@
 <div class="brand">▣ Frame<span>Five</span></div>
 <div class="tag">LOCAL VIDEO · FRAME CAPTURE</div>
 <h1>让每一部影片，都有封面。</h1>
-<p>从 00:05:00 开始，每隔 5 秒尝试一次，选取首张超过自适应阈值 的截图，在原目录生成同名 JPG 缩略图。</p>
+<p>批量截取视频画面，在原目录生成同名 JPG 缩略图。</p>
 <section class="panel"><form id="form">
 <label for="path">本地视频文件夹</label><div class="input-row"><input id="path" type="text" placeholder="输入本地路径，或点击选择文件夹"><button id="pick" type="button">选择文件夹</button><button id="start" disabled>开始生成 →</button><button id="stop" type="button" disabled>停止</button></div>
+<div class="options">
+<fieldset id="mode" class="policy" style="border:none;margin:0;padding:0;flex-wrap:wrap" aria-label="截图模式">截图模式
+<label><input id="auto" type="radio" name="mode" checked> 自动</label>
+<label><input id="manual" type="radio" name="mode"> 指定秒数</label>
+<span id="timeBox" hidden><input id="seconds" aria-label="截图秒数" type="number" min="0" step="1" required disabled value="300" style="width:100px;padding:8px;background:#0c131f;color:inherit;border:1px solid #364359;border-radius:8px"> 秒</span>
+</fieldset></div>
+<p class="hint" id="modeHint">从 05:00 开始，每隔 5 秒尝试一次，保存首张超过自适应阈值的截图。</p>
 <div class="options"><label><input id="recursive" type="checkbox" checked> 包含子文件夹</label><div role="radiogroup" aria-label="同名 JPG" class="policy">同名 JPG
 <label><input id="skip" type="radio" name="policy" checked> 跳过 Skip</label>
 <label><input id="overwrite" type="radio" name="policy"> 覆盖 Overwrite</label></div></div>
-<p class="hint">视频保留原样 · 按分辨率调整阈值（1080p 为 50 KB） · 默认跳过已有图片 · 无需服务器 · Python + FFmpeg 处理</p>
+<p class="hint">视频保留原样 · 默认跳过已有图片 · 无需服务器 · Python + FFmpeg 处理</p>
 </form><p id="error" role="alert"></p></section>
 <section class="panel" aria-live="polite"><div class="topline"><h2>生成进度</h2><span id="status" class="badge">等待开始</span></div>
 <div class="stats"><div class="stat"><span>已处理 / 总视频</span><strong id="count">0 / 0</strong></div><div class="stat"><span>生成成功</span><strong class="success" id="success">0</strong></div><div class="stat"><span>生成失败</span><strong class="failed" id="failed">0</strong></div><div class="stat"><span>已跳过</span><strong class="skipped" id="skipped">0</strong></div></div>
@@ -31,7 +38,7 @@ const $ = id => document.getElementById(id);
 let api, rendered = 0, submitting = false, connected = false;
 function render(job) {
   const active = ['scanning','running','stopping'].includes(job.status);
-  for(const id of ['pick','start','path','recursive','skip','overwrite']) $(id).disabled = active || submitting;
+  for(const id of ['pick','start','path','recursive','mode','skip','overwrite']) $(id).disabled = active || submitting;
   $('stop').disabled = !active || job.status === 'stopping';
   $('count').textContent = `${job.processed} / ${job.total}`;
   for(const key of ['success','failed','skipped']) $(key).textContent = job[key];
@@ -81,7 +88,7 @@ $('form').onsubmit = async event => {
   $('current').textContent = '正在连接目录并扫描视频…';
   $('progress').removeAttribute('value');
   try {
-    const response = await api.start_job($('path').value, $('recursive').checked, $('overwrite').checked);
+    const response = await api.start_job($('path').value, $('recursive').checked, $('overwrite').checked, $('manual').checked ? $('seconds').valueAsNumber : null);
     if(!response.ok) throw Error(response.error);
     rendered = 0; $('results').replaceChildren(); $('empty').hidden = false;
   } catch(e) {$('error').textContent = e.message || String(e);}
@@ -92,5 +99,14 @@ $('pick').disabled = true; $('start').disabled = true;
 $('error').textContent = '正在连接 Python… 若在普通浏览器中打开，请改用 start.bat 启动桌面应用。';
 window.addEventListener('pywebviewready', connect);
 connect();
+
+$('mode').addEventListener('change', () => {
+  const manual = $('manual').checked;
+  $('timeBox').hidden = !manual;
+  $('seconds').disabled = !manual;
+  $('modeHint').textContent = manual
+    ? '输入从视频开头算起的整数秒数，例如 90 表示 01:30。只截一次，不检查图片大小。'
+    : '从 05:00 开始，每隔 5 秒尝试一次，保存首张超过自适应阈值的截图。';
+});
 
 </script></body></html>

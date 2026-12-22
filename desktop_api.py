@@ -33,12 +33,14 @@ class DesktopApi:
         with self._lock:
             return copy.deepcopy(self._job)
 
-    def start_job(self, path, recursive=True, overwrite=False):
+    def start_job(self, path, recursive=True, overwrite=False, manual_seconds=None):
         try:
             if not isinstance(path, str) or not path.strip():
                 raise ValueError('请输入或选择视频文件夹')
             if not isinstance(recursive, bool) or not isinstance(overwrite, bool):
                 raise ValueError('选项格式错误')
+            if manual_seconds is not None and (type(manual_seconds) is not int or manual_seconds < 0):
+                raise ValueError('指定秒数必须为非负整数')
             raw = path.strip().strip('"').strip()
             if raw.startswith('\\\\'):
                 raw = '\\\\' + raw.lstrip('\\')
@@ -54,7 +56,7 @@ class DesktopApi:
                 self._stop.clear()
                 self._job = self._empty()
                 self._job.update(status='scanning', current=f'正在读取目录 {root}')
-                self._thread = threading.Thread(target=self._work, args=(root, recursive, overwrite, tools), daemon=False)
+                self._thread = threading.Thread(target=self._work, args=(root, recursive, overwrite, tools, manual_seconds), daemon=False)
                 self._thread.start()
             return dict(ok=True)
         except Exception as error:
@@ -79,7 +81,7 @@ class DesktopApi:
                 return False
         return True
 
-    def _work(self, root, recursive, overwrite, tools):
+    def _work(self, root, recursive, overwrite, tools, manual_seconds):
         try:
             files = []
             def scan_error(error):
@@ -105,7 +107,7 @@ class DesktopApi:
                 try:
                     def report(stamp):
                         self._set(current=f'{video.relative_to(root)} · 正在尝试 {stamp}')
-                    status, message, output = extract(video, overwrite, tools, report, self._stop.is_set)
+                    status, message, output = extract(video, overwrite, tools, report, self._stop.is_set, manual_seconds)
                 except InterruptedError:
                     if self._stop.is_set():
                         break

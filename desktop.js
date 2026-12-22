@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 let api, rendered = 0, submitting = false, connected = false;
 function render(job) {
   const active = ['scanning','running','stopping'].includes(job.status);
-  for(const id of ['pick','start','path','recursive','skip','overwrite']) $(id).disabled = active || submitting;
+  for(const id of ['pick','start','path','recursive','mode','skip','overwrite']) $(id).disabled = active || submitting;
   $('stop').disabled = !active || job.status === 'stopping';
   $('count').textContent = `${job.processed} / ${job.total}`;
   for(const key of ['success','failed','skipped']) $(key).textContent = job[key];
@@ -53,7 +53,7 @@ $('form').onsubmit = async event => {
   $('current').textContent = '正在连接目录并扫描视频…';
   $('progress').removeAttribute('value');
   try {
-    const response = await api.start_job($('path').value, $('recursive').checked, $('overwrite').checked);
+    const response = await api.start_job($('path').value, $('recursive').checked, $('overwrite').checked, $('manual').checked ? $('seconds').valueAsNumber : null);
     if(!response.ok) throw Error(response.error);
     rendered = 0; $('results').replaceChildren(); $('empty').hidden = false;
   } catch(e) {$('error').textContent = e.message || String(e);}
@@ -64,3 +64,12 @@ $('pick').disabled = true; $('start').disabled = true;
 $('error').textContent = '正在连接 Python… 若在普通浏览器中打开，请改用 start.bat 启动桌面应用。';
 window.addEventListener('pywebviewready', connect);
 connect();
+
+$('mode').addEventListener('change', () => {
+  const manual = $('manual').checked;
+  $('timeBox').hidden = !manual;
+  $('seconds').disabled = !manual;
+  $('modeHint').textContent = manual
+    ? '输入从视频开头算起的整数秒数，例如 90 表示 01:30。只截一次，不检查图片大小。'
+    : '从 05:00 开始，每隔 5 秒尝试一次，保存首张超过自适应阈值的截图。';
+});
